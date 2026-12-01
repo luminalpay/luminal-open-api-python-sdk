@@ -4,7 +4,7 @@ Standalone Python 3 SDK for the enabled Luminal Open API controllers and webhook
 
 ## Properties
 
-- Python 3.10+
+- Python 3.15+
 - Runtime dependencies: standard library only
 
 - Typed frozen dataclass models
@@ -136,6 +136,7 @@ The rule applies to typed `Long` request fields during normal transmission. It a
 | `CardsApi`          | `cvv`           | `POST /open-api/v1/cards/cvv`                   |
 | `CardsApi`          | `transactions`  | `POST /open-api/v1/cards/transactions`          |
 | `CardsApi`          | `limit`         | `POST /open-api/v1/cards/limit`                 |
+| `CardsApi`          | `refresh_limit` | `POST /open-api/v1/cards/limit/refresh`         |
 | `CardsApi`          | `modify_limit`  | `POST /open-api/v1/cards/limit/modify`          |
 | `CardsApi`          | `modify_limit_async` | `POST /open-api/v1/cards/limit/modify/operation-record` |
 | `CardsApi`          | `freeze`        | `POST /open-api/v1/cards/freeze`                |
@@ -248,7 +249,7 @@ Each controller endpoint has an independent `unittest.TestCase` class. Each webh
 - Accounts: `list`
 - Transactions: `list`
 - Shared accounts: `create`, `list`, `increase`, `decrease`, `details`, `transactions`
-- Cards: `bins`, `issue`, `list`, `cvv`, `transactions`, `limit`, `modify_limit`, `freeze`, `unfreeze`, `cancel`,
+- Cards: `bins`, `issue`, `list`, `cvv`, `transactions`, `limit`, `refresh_limit`, `modify_limit`, `freeze`, `unfreeze`, `cancel`,
   `issue_details`
 - Card groups: `list`, `create`, `update`, `delete`
 
@@ -286,10 +287,10 @@ The recharge-card flow is covered separately by
 python -m unittest tests.recharge_card_sandbox_open_api_integration_test -v
 ```
 
-The recharge-card test has Java-aligned Sandbox configuration in the test class, including app credentials and the test
-private key. `LUMINAL_OPEN_API_RECHARGE_APP_ID`, `LUMINAL_OPEN_API_RECHARGE_APP_SECRET`, and
-`LUMINAL_OPEN_API_RECHARGE_PRIVATE_KEY` / `LUMINAL_OPEN_API_RECHARGE_PRIVATE_KEY_PATH` can override the class defaults.
-The recharge-specific variables fall back to their shared `LUMINAL_OPEN_API_*` counterparts where applicable;
+The recharge-card test shares the shared-card authentication and cached token. Set `LUMINAL_OPEN_API_APP_ID` and
+`LUMINAL_OPEN_API_APP_SECRET` to override the shared credentials. `LUMINAL_OPEN_API_RECHARGE_PRIVATE_KEY` /
+`LUMINAL_OPEN_API_RECHARGE_PRIVATE_KEY_PATH` can override the test private key.
+Recharge-specific variables fall back to their shared `LUMINAL_OPEN_API_*` counterparts where applicable;
 `LUMINAL_OPEN_API_RECHARGE_CARD_BIN` defaults to `578391`.
 
 SDK options:

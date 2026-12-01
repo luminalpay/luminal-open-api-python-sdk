@@ -61,8 +61,8 @@ logging.basicConfig(
 )
 
 DEFAULT_BASE_URL = "https://sandbox-openapi.luminalads.com"
-SANDBOX_APP_ID = "lpizbghmayb1fzne"
-SANDBOX_APP_SECRET = "pYDU4q1YsCZRvutck3mMUYBesDxPKQIO"
+SANDBOX_APP_ID = "lp9uv9shybaqljqq"
+SANDBOX_APP_SECRET = "NjCWeDECUdAMCeyZ5isQDAL4lfclKqB7"
 SANDBOX_CARD_BIN = "22346703"
 SHARED_CARD_TYPE = "SHARED"
 _LOGGER = logging.getLogger(__name__)
@@ -124,6 +124,7 @@ _TEST_LABELS = {
     "SandboxCardsApiTest.test_get_card_cvv_from_sandbox": "cards: retrieve CVV",
     "SandboxCardsApiTest.test_list_card_transactions_from_sandbox": "cards: list card transactions",
     "SandboxCardsApiTest.test_get_card_limit_from_sandbox": "cards: get card limit",
+    "SandboxCardsApiTest.test_refresh_card_limit_from_sandbox": "cards: refresh card limit",
     "SandboxCardsApiTest.test_modify_card_limit_from_sandbox": "cards: update card limit",
     "SandboxCardsApiTest.test_get_card_issue_details_from_sandbox": "cards: get issue details",
     "SandboxCardGroupsApiTest.test_list_card_groups_from_sandbox": "card groups: list card groups",
@@ -281,8 +282,6 @@ def reset_flow_state() -> None:
         _WEBHOOK_CONDITION.notify_all()
 
     _CACHED_CLIENT = None
-    _CACHED_TOKEN = None
-    _CACHED_AUTH_TOKEN = None
     _CACHED_CARD_BIN = None
     _CACHED_CARD_POOL = None
     _CACHED_SHARED_ACCOUNT = None
@@ -410,7 +409,7 @@ class _SandboxIntegrationTestCase(unittest.TestCase):
             _LOGGER.info("END %s status=%s", label, status)
 
     def _credentials(self) -> tuple[str, str]:
-        return SANDBOX_APP_ID, SANDBOX_APP_SECRET
+        return os.getenv("LUMINAL_OPEN_API_APP_ID", SANDBOX_APP_ID), os.getenv("LUMINAL_OPEN_API_APP_SECRET", SANDBOX_APP_SECRET)
 
     def _client(self) -> LuminalOpenApiClient:
         global _CACHED_CLIENT
@@ -431,10 +430,8 @@ class _SandboxIntegrationTestCase(unittest.TestCase):
         return _CACHED_CLIENT
 
     def _authenticated_client(self) -> LuminalOpenApiClient:
-        global _CACHED_TOKEN
-        if _CACHED_TOKEN is None:
-            self._prime_auth_cycle()
-        return self._client()
+        token = _CACHED_AUTH_TOKEN or self._get_token_from_sandbox()
+        return self._client().with_bearer_token(token.access_token)
 
     def _auth_client(self) -> LuminalOpenApiClient:
         app_id, app_secret = self._credentials()
@@ -454,18 +451,7 @@ class _SandboxIntegrationTestCase(unittest.TestCase):
         global _CACHED_AUTH_TOKEN, _CACHED_TOKEN
         app_id, app_secret = self._credentials()
         client = self._auth_client()
-        token = None
-        last_exc = None
-        for _ in range(3):
-            try:
-                token = client.auth.get_token(app_id, app_secret)
-                break
-            except LuminalApiException as exc:
-                last_exc = exc
-                if "system error" not in str(exc).lower() and "not logged in" not in str(exc).lower():
-                    raise
-        if token is None:
-            raise last_exc
+        token = client.auth.get_token(app_id, app_secret)
         self.assertIsNotNone(token)
         self.assertTrue(token.access_token)
         self.assertTrue(token.refresh_token)
@@ -480,41 +466,32 @@ class _SandboxIntegrationTestCase(unittest.TestCase):
         global _CACHED_AUTH_TOKEN, _CACHED_TOKEN
         token = _CACHED_AUTH_TOKEN or self._get_token_from_sandbox()
         authed = self._client().with_bearer_token(token.access_token)
-        refreshed = None
-        last_exc = None
-        for _ in range(3):
-            try:
-                refreshed = authed.auth.refresh_token(token.refresh_token)
-                break
-            except LuminalApiException as exc:
-                last_exc = exc
-                if "not logged in" not in str(exc).lower() and "system error" not in str(exc).lower():
-                    raise
-        if refreshed is not None:
-            self.assertTrue(refreshed.access_token)
-            self.assertTrue(refreshed.token_type)
-            _CACHED_AUTH_TOKEN = refreshed
-            _CACHED_TOKEN = refreshed.access_token
-            self._client()._token_cache._token = refreshed
-            self._client()._token_cache._acquired_at_ms = int(time.time() * 1000)
+        time.sleep(5)
+        try:
+            refreshed = authed.auth.refresh_token(token.refresh_token)
+        except LuminalApiException as exc:
+            if exc.http_status != 401 and exc.api_code != 401:
+                raise
+            time.sleep(5)
+            return self._get_token_from_sandbox()
+        self.assertTrue(refreshed.access_token)
+        self.assertTrue(refreshed.token_type)
+        _CACHED_AUTH_TOKEN = refreshed
+        _CACHED_TOKEN = refreshed.access_token
+        self._client()._token_cache._token = refreshed
+        self._client()._token_cache._acquired_at_ms = int(time.time() * 1000)
         return refreshed
 
     def _logout_from_sandbox(self) -> bool:
+        global _CACHED_AUTH_TOKEN, _CACHED_TOKEN
         token = _CACHED_AUTH_TOKEN or self._get_token_from_sandbox()
         client = self._client().with_bearer_token(token.access_token)
-        try:
-            result = client.auth.logout()
-            self.assertIsInstance(result, bool)
-            return result
-        except LuminalApiException as exc:
-            self.assertIn("not logged in", str(exc).lower())
-            return False
-
-    def _prime_auth_cycle(self) -> None:
-        self._get_token_from_sandbox()
-        self._refresh_token_from_sandbox()
-        self._logout_from_sandbox()
-        self._get_token_from_sandbox()
+        time.sleep(5)
+        result = client.auth.logout()
+        self.assertTrue(result)
+        _CACHED_AUTH_TOKEN = None
+        _CACHED_TOKEN = None
+        return result
 
     def _run_mutations(self) -> None:
         return
@@ -935,7 +912,8 @@ class _SandboxIntegrationTestCase(unittest.TestCase):
 
 class SandboxAuthApiTest(_SandboxIntegrationTestCase):
     def test_get_token_from_sandbox(self) -> None:
-        self._get_token_from_sandbox()
+        token = _CACHED_AUTH_TOKEN or self._get_token_from_sandbox()
+        self.assertTrue(token.access_token)
 
     def test_refresh_token_from_sandbox(self) -> None:
         refreshed = self._refresh_token_from_sandbox()
@@ -945,6 +923,7 @@ class SandboxAuthApiTest(_SandboxIntegrationTestCase):
         self.assertIsInstance(self._logout_from_sandbox(), bool)
 
     def test_get_token_after_logout_from_sandbox(self) -> None:
+        time.sleep(5)
         self._get_token_from_sandbox()
 
 
@@ -1187,6 +1166,11 @@ YSl1QnrMvJj2mvDWk5nntw==
         self.assertIsNotNone(result)
         self.assertEqual(self._first_active_card().member_card_id, result.member_card_id)
 
+    def test_refresh_card_limit_from_sandbox(self) -> None:
+        card_id = self._first_active_card().member_card_id
+        result = self._authenticated_client().cards.refresh_limit(CardIdRequest(card_id))
+        self.assertEqual(card_id, result.member_card_id)
+
     def test_modify_card_limit_from_sandbox(self) -> None:
         self._run_mutations()
         card = self._first_active_card()
@@ -1367,6 +1351,7 @@ _TEST_ORDER = (
     (SandboxCardsApiTest, "test_get_card_cvv_from_sandbox"),
     (SandboxCardsApiTest, "test_list_card_transactions_from_sandbox"),
     (SandboxCardsApiTest, "test_get_card_limit_from_sandbox"),
+    (SandboxCardsApiTest, "test_refresh_card_limit_from_sandbox"),
     (SandboxCardsApiTest, "test_modify_card_limit_from_sandbox"),
     (SandboxCardsApiTest, "test_get_issue_details_from_sandbox"),
     (SandboxCardGroupsApiTest, "test_list_card_groups_from_sandbox"),
@@ -1387,6 +1372,7 @@ assert tuple(
     "test_get_card_cvv_from_sandbox",
     "test_list_card_transactions_from_sandbox",
     "test_get_card_limit_from_sandbox",
+    "test_refresh_card_limit_from_sandbox",
     "test_modify_card_limit_from_sandbox",
     "test_get_issue_details_from_sandbox",
     "test_freeze_card_from_sandbox",

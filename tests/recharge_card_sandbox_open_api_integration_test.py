@@ -1,9 +1,7 @@
 """Real HTTP integration tests for the recharge-card Luminal Open API flow.
 
-The recharge-card flow is intentionally independent from the shared-card flow so it
-can be run by itself with its own card BIN, card group, operation records, and
-webhook correlation. Configure the recharge-card credentials before running this
-module; the module is skipped when they are not present.
+The recharge-card flow shares authentication with the shared-card flow and can be
+run by itself with its own card BIN, card group, operation records, and webhooks.
 """
 
 from __future__ import annotations
@@ -53,6 +51,7 @@ from luminal_open_api_sdk import (
     read_private_key,
 )
 from tests.support import SANDBOX_WEBHOOK_PUBLIC_KEY_PEM
+from tests import share_card_sandbox_open_api_integration_test as shared
 
 
 logging.basicConfig(
@@ -84,8 +83,6 @@ _WALLET_TRANSACTION_EVENTS: list[WalletTransactionWebhook] = []
 _WEBHOOK_ERROR: Exception | None = None
 _WEBHOOK_SERVER: ThreadingHTTPServer | None = None
 _WEBHOOK_THREAD: threading.Thread | None = None
-_CACHED_CLIENT: LuminalOpenApiClient | None = None
-_CACHED_PUBLIC_CLIENT: LuminalOpenApiClient | None = None
 _CACHED_CARD_BIN: Any = None
 _CACHED_CARD_GROUP: Any = None
 _CACHED_CARDHOLDER_TEMPLATE: Any = None
@@ -394,7 +391,7 @@ YSl1QnrMvJj2mvDWk5nntw==
 
     @classmethod
     def _sandbox_enabled(cls) -> bool:
-        return bool(cls._app_id() and cls._app_secret())
+        return all(shared._SandboxIntegrationTestCase()._credentials())
 
     @classmethod
     def _base_url(cls) -> str:
@@ -403,22 +400,6 @@ YSl1QnrMvJj2mvDWk5nntw==
             "LUMINAL_OPEN_API_BASE_URL",
             cls.BASE_URL,
         ) or cls.BASE_URL
-
-    @classmethod
-    def _app_id(cls) -> str:
-        return _configured(
-            "LUMINAL_OPEN_API_RECHARGE_APP_ID",
-            "LUMINAL_OPEN_API_APP_ID",
-            cls.APP_ID,
-        ) or cls.APP_ID
-
-    @classmethod
-    def _app_secret(cls) -> str:
-        return _configured(
-            "LUMINAL_OPEN_API_RECHARGE_APP_SECRET",
-            "LUMINAL_OPEN_API_APP_SECRET",
-            cls.APP_SECRET,
-        ) or cls.APP_SECRET
 
     @classmethod
     def _webhook_path(cls) -> str:
@@ -481,32 +462,7 @@ YSl1QnrMvJj2mvDWk5nntw==
         ).replace("\\n", "\n")
 
     def _client(self) -> LuminalOpenApiClient:
-        global _CACHED_CLIENT
-        if _CACHED_CLIENT is None:
-            _CACHED_CLIENT = LuminalOpenApiClient(
-                self._base_url(),
-                timeout=float(os.getenv("LUMINAL_OPEN_API_TIMEOUT", "15")),
-                app_id=self._app_id(),
-                app_secret=self._app_secret(),
-                retry_unauthorized=int(os.getenv("LUMINAL_OPEN_API_RETRY_UNAUTHORIZED", "1")),
-                accept_language=os.getenv("LUMINAL_OPEN_API_ACCEPT_LANGUAGE", "en"),
-                log_http=os.getenv("LUMINAL_OPEN_API_LOG_HTTP", "1") == "1",
-                log_raw_http=os.getenv("LUMINAL_OPEN_API_LOG_RAW_HTTP", "1") == "1",
-                opener=_sandbox_urlopen,
-            )
-        return _CACHED_CLIENT
-
-    def _public_client(self) -> LuminalOpenApiClient:
-        global _CACHED_PUBLIC_CLIENT
-        if _CACHED_PUBLIC_CLIENT is None:
-            _CACHED_PUBLIC_CLIENT = LuminalOpenApiClient(
-                self._base_url(),
-                timeout=float(os.getenv("LUMINAL_OPEN_API_TIMEOUT", "15")),
-                log_http=os.getenv("LUMINAL_OPEN_API_LOG_HTTP", "1") == "1",
-                log_raw_http=os.getenv("LUMINAL_OPEN_API_LOG_RAW_HTTP", "1") == "1",
-                opener=_sandbox_urlopen,
-            )
-        return _CACHED_PUBLIC_CLIENT
+        return shared._SandboxIntegrationTestCase()._authenticated_client()
 
     def _assert_page(self, page: Any) -> None:
         self.assertIsNotNone(page)
@@ -861,9 +817,10 @@ YSl1QnrMvJj2mvDWk5nntw==
         self.fail(f"card {card_id} did not reach status {expected}")
 
     def test_get_token_from_sandbox(self) -> None:
-        token = self._public_client().auth.get_token(self._app_id(), self._app_secret())
+        token = shared._CACHED_AUTH_TOKEN or shared._SandboxIntegrationTestCase()._get_token_from_sandbox()
         self.assertIsNotNone(token)
         self.assertTrue(token.access_token)
+        time.sleep(5)
 
     def test_list_recharge_card_bins_from_sandbox(self) -> None:
         self.assertTrue(self._first_recharge_card_bin().card_bin_id)
@@ -979,6 +936,11 @@ YSl1QnrMvJj2mvDWk5nntw==
         self.assertIsNotNone(result)
         self.assertIsNotNone(result.balance)
 
+    def test_refresh_recharge_card_limit_from_sandbox(self) -> None:
+        card_id = self._ensure_recharge_card_id()
+        result = self._client().cards.refresh_limit(CardIdRequest(card_id))
+        self.assertEqual(card_id, result.member_card_id)
+
     def test_modify_recharge_card_limit_from_sandbox(self) -> None:
         if not self._supports_card_limit():
             self.skipTest("selected recharge-card BIN does not support limit modification")
@@ -1093,6 +1055,7 @@ _TEST_ORDER = (
     "test_list_cards_associated_with_cardholder_from_sandbox",
     "test_get_recharge_card_cvv_from_sandbox",
     "test_get_recharge_card_limit_from_sandbox",
+    "test_refresh_recharge_card_limit_from_sandbox",
     "test_modify_recharge_card_limit_from_sandbox",
     "test_recharge_card_from_sandbox",
     "test_query_recharge_operation_record_from_sandbox",

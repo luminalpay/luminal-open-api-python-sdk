@@ -347,6 +347,10 @@ class CardsApi:
         """Retrieve the current card limit and balance."""
         return self._post("/limit", request, CardLimitResponse)
 
+    def refresh_limit(self, request: CardIdRequest) -> CardLimitResponse | None:
+        """Request an asynchronous limit refresh and return the current stored values."""
+        return self._post("/limit/refresh", request, CardLimitResponse)
+
     def modify_limit(self, request: CardLimitUpdateRequest) -> bool:
         """Update a card limit."""
         return self._action("/limit/modify", request)

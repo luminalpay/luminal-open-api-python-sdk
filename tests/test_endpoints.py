@@ -475,6 +475,12 @@ class CardLimitEndpointTest(unittest.TestCase):
         self.assertEqual(Decimal("100"), result.total_limit)
         assert_request_contract(self, opener, "/open-api/v1/cards/limit", '{"memberCardId":5}')
 
+    def test_refresh_limit_contract(self) -> None:
+        client, opener = client_for({"memberCardId": 5, "totalLimit": 100, "balance": 80})
+        result = client.cards.refresh_limit(CardIdRequest(5))
+        self.assertEqual(Decimal("80"), result.balance)
+        assert_request_contract(self, opener, "/open-api/v1/cards/limit/refresh", '{"memberCardId":5}')
+
 
 class CardLimitModifyEndpointTest(unittest.TestCase):
     def test_modify_limit_contract(self) -> None:
